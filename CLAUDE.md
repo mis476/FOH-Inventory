@@ -1,6 +1,6 @@
 # FOH Inventory – project guide for Claude Code
 
-Google Apps Script web app (sheet-bound) for Whimsiland FOH crockery stock, sections Cafe + Barista.
+Google Apps Script web app (sheet-bound) for Whimsiland FOH/BOH stock, sections Cafe + Barista (FOH crockery) + Kitchen (BOH items). ACCESS Section: Both = Cafe+Barista, All = all three, or one section.
 Script ID in `.clasp.json`; code in `src/` (clasp rootDir). App text English, owner chat Hinglish.
 
 ## Golden rule

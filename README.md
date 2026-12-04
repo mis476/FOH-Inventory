@@ -1,6 +1,6 @@
-# FOH Inventory (Whimsiland FOH Stock)
+# FOH/BOH Inventory (Whimsiland FOH/BOH Stock)
 
-Cafe + Barista crockery stock ka Google Apps Script web app.
+Cafe + Barista crockery + Kitchen stock ka Google Apps Script web app.
 Code yahan GitHub pe rehta hai. Deploy `clasp` se hota hai, copy-paste ki zaroorat nahi.
 
 ## Ek baar ka setup (MIS ke PC pe)
@@ -77,7 +77,7 @@ Pehli baar deployment ID `clasp deployments` se dhoondh ke `.deployment-id` mein
 | Stock / Summary / Entries Tab | `Y` = tab dikhega |
 | Add / Breakage | `Y` = ye entry kar sakta hai |
 | Void | `Y` = galat entry void kar sakta hai |
-| Personal Link | Gmail walon ka link (menu **FOH Stock → Make personal links**) |
+| Personal Link | Gmail walon ka link (menu **FOH/BOH Stock → Make personal links**) |
 
 - @whimsilandindia.com wale: normal app link kholo, email apne aap pehchan liya jata hai.
 - Gmail wale: sirf apna personal link kholein. Link badalna ho to uska Personal Link cell khali karke menu dobara chalao.

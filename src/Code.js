@@ -1,6 +1,6 @@
 /*******************************************************
- * FOH STOCK APP  —  Code.gs
- * Whimsiland FOH crockery stock (Cafe + Barista)
+ * FOH/BOH STOCK APP  —  Code.gs
+ * Whimsiland FOH/BOH stock: FOH crockery (Cafe + Barista) + kitchen items (Kitchen)
  *
  * Golden rule: stock is NEVER stored as a running number.
  * Opening / Closing / Summary are always calculated from
@@ -11,7 +11,8 @@
 const CFG = {
   OLD_SHEET_ID: '1GQ-37Mv0M2ImzDlL1z7zLNbpbiLlW8qRGCMzRir7sj8', // FOH SHEET NEW
   OLD_TAB: 'sep26',                                              // import yahi tab se
-  SECTIONS: ['Cafe', 'Barista'],
+  SECTIONS: ['Cafe', 'Barista', 'Kitchen'],
+  FOH_SECTIONS: ['Cafe', 'Barista'],   // ACCESS Section "Both" = these two; "All" = every section
   MAX_QTY: 10000,
   MAX_LINES: 60,
   MAX_SUMMARY_DAYS: 400,
@@ -69,11 +70,11 @@ function doGet(e) {
     return HtmlService.createHtmlOutput(
       '<div style="font-family:sans-serif;max-width:460px;margin:12vh auto;padding:24px;text-align:center">' +
       '<h2>Access denied</h2><p style="color:#555">' + escHtml_(why) + '</p></div>')
-      .setTitle('FOH Stock')
+      .setTitle('FOH/BOH Stock')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1');
   }
   return HtmlService.createHtmlOutputFromFile('Index')
-    .setTitle('FOH Stock')
+    .setTitle('FOH/BOH Stock')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
 }
 
@@ -131,7 +132,7 @@ function saveEntries(payload, k) {
   const lines = Array.isArray(p.lines) ? p.lines : [];
 
   if (!reqId) throw new Error('Request ID is missing. Refresh the page and try again.');
-  if (!section) throw new Error('Select a section (Cafe / Barista).');
+  if (!section) throw new Error('Select a section (Cafe / Barista / Kitchen).');
   requireSection_(user, section);
   if (!lines.length) throw new Error('The list is empty. Add at least one entry.');
   if (lines.length > CFG.MAX_LINES) throw new Error('You can save at most ' + CFG.MAX_LINES + ' entries at a time.');
@@ -279,7 +280,7 @@ function voidEntry(payload, k) {
 
 /**
  * Summary: item-wise + entries list
- * p = { from:'yyyy-MM-dd', to:'yyyy-MM-dd', section:'All'|'Cafe'|'Barista' }
+ * p = { from:'yyyy-MM-dd', to:'yyyy-MM-dd', section:'All'|'Cafe'|'Barista'|'Kitchen' }
  */
 function getSummary(p, k) {
   const user = currentUser_(k);
@@ -291,13 +292,14 @@ function getSummary(p, k) {
   if (from > to) throw new Error('The From date must be on or before the To date.');
   const days = (toDateObj_(to) - toDateObj_(from)) / 86400000;
   if (days > CFG.MAX_SUMMARY_DAYS) throw new Error('A summary can cover at most ' + CFG.MAX_SUMMARY_DAYS + ' days at a time.');
-  let secAll = !p.section || String(p.section).toLowerCase() === 'all';
-  let section = secAll ? '' : normSection_(p.section);
+  const secAll = !p.section || String(p.section).toLowerCase() === 'all';
+  const section = secAll ? '' : normSection_(p.section);
   if (!secAll && !section) throw new Error('Invalid section.');
   if (section) requireSection_(user, section, true);
-  else if (user.sections.length < CFG.SECTIONS.length) { section = user.sections[0]; secAll = false; }   // only one section allowed
+  // "All" = only the sections this user may see
+  const allowed = (secAll && user.sections.length < CFG.SECTIONS.length) ? user.sections : null;
 
-  const res = buildSummary_(from, to, section);
+  const res = buildSummary_(from, to, section, allowed);
   return {
     from: from, to: to, section: section || 'All',
     rows: res.rows, totals: res.totals,
@@ -348,13 +350,13 @@ function computeStock_(items, txns, from, to) {
   return res;
 }
 
-function buildSummary_(from, to, section) {
+function buildSummary_(from, to, section, allowed) {
   const master = readItems_();
   const tx = readTxns_();
   const calc = computeStock_(master.items, tx.rows, from, to);
 
   const rows = master.items
-    .filter(function (it) { return !section || it.section === section; })
+    .filter(function (it) { return (!section || it.section === section) && (!allowed || allowed.indexOf(it.section) >= 0); })
     .filter(function (it) {
       const c = calc[it.id];
       if (c.notStarted) return false;
@@ -377,7 +379,7 @@ function buildSummary_(from, to, section) {
   }, { opening: 0, added: 0, breakage: 0, missing: 0, adjust: 0, closing: 0 });
 
   const entries = tx.rows
-    .filter(function (t) { return t.date >= from && t.date <= to && (!section || t.section === section); })
+    .filter(function (t) { return t.date >= from && t.date <= to && (!section || t.section === section) && (!allowed || allowed.indexOf(t.section) >= 0); })
     .map(function (t) {
       return {
         txnId: t.txnId, date: t.date, time: t.time, section: t.section, itemName: t.itemName,
@@ -413,7 +415,7 @@ function refreshSummary_() {
   sh.getRange('D2').clearContent();
 
   if (!from || !to || from > to) { sh.getRange('D2').setValue('Enter valid From / To dates (From ≤ To).'); return; }
-  if (secRaw.toLowerCase() !== 'all' && !section) { sh.getRange('D2').setValue('Section: All / Cafe / Barista'); return; }
+  if (secRaw.toLowerCase() !== 'all' && !section) { sh.getRange('D2').setValue('Section: All / Cafe / Barista / Kitchen'); return; }
 
   const res = buildSummary_(from, to, section);
   const itemRows = res.rows.map(function (r) {
@@ -440,7 +442,7 @@ function refreshSummary_() {
  * ===================================================== */
 
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('FOH Stock')
+  SpreadsheetApp.getUi().createMenu('FOH/BOH Stock')
     .addItem('Refresh Summary', 'refreshSummarySheet')
     .addItem('Make personal links (gmail users)', 'makePersonalLinks')
     .addSeparator()
@@ -506,7 +508,7 @@ function setupSheet() {
   access.getRange(2, AC.ACTIVE, access.getMaxRows() - 1, 1).setDataValidation(yn);
   access.getRange(2, AC.TAB_STOCK, access.getMaxRows() - 1, AC.VOID - AC.TAB_STOCK + 1).setDataValidation(yn);
   access.getRange(2, AC.SECTION, access.getMaxRows() - 1, 1).setDataValidation(SpreadsheetApp.newDataValidation()
-    .requireValueInList(['Both'].concat(CFG.SECTIONS), true).setAllowInvalid(false).build());
+    .requireValueInList(['Both', 'All'].concat(CFG.SECTIONS), true).setAllowInvalid(false).build());
 
   // TRANSACTIONS pe warning protection (galti se edit na ho)
   if (!txn.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) {
@@ -536,7 +538,7 @@ function setupSheet() {
     (deleted.length ? ', deleted tabs: ' + deleted.join(', ') : '') +
     '. Next: check ACCESS, then menu → Make personal links (gmail users).';
   Logger.log(msg);
-  try { ss.toast(msg, 'FOH Stock', 10); } catch (e) {}
+  try { ss.toast(msg, 'FOH/BOH Stock', 10); } catch (e) {}
   return msg;
 }
 
@@ -585,10 +587,11 @@ function fillAccessFromEmployees_(ss, access) {
     if (!name || !email) return;
     //                      Stock Summary Entries Add  Breakage Void
     let p = null;
-    if (dept.indexOf('OPERATIONS MANAGER') >= 0) p = ['Y', 'Y', 'Y', 'Y', 'Y', 'Y'];
+    let sec = 'Both';
+    if (dept.indexOf('OPERATIONS MANAGER') >= 0) { p = ['Y', 'Y', 'Y', 'Y', 'Y', 'Y']; sec = 'All'; }
     else if (dept.indexOf('STORE') >= 0) p = ['Y', 'N', 'N', 'Y', 'N', 'N'];
     else if (dept.indexOf('SERVICE') >= 0) p = ['Y', 'N', 'N', 'N', 'Y', 'N'];
-    if (p) out.push([name, email, 'Y', 'Both'].concat(p, ['']));
+    if (p) out.push([name, email, 'Y', sec].concat(p, ['']));
   });
   if (out.length) {
     ensureRows_(access, out.length + 1);
@@ -800,7 +803,7 @@ function readTxns_() {
   return { sh: sh, rows: rows };
 }
 
-/** ACCESS sheet → { users:[...], warnings:[...] }. Flags must be "Y"; Section blank = Both. */
+/** ACCESS sheet → { users:[...], warnings:[...] }. Flags must be "Y"; Section: Both (or blank) = Cafe + Barista, All = Cafe + Barista + Kitchen. */
 function readAccess_() {
   const sh = getSheet_(CFG.SH.ACCESS);
   const last = sh.getLastRow();
@@ -818,8 +821,10 @@ function readAccess_() {
     if (seen[email]) { warnings.push('ACCESS row ' + row + ': ' + email + ' is already in row ' + seen[email] + ' (only the first row counts).'); return; }
     seen[email] = row;
     const secRaw = String(r[AC.SECTION - 1]).trim();
-    const sections = (!secRaw || secRaw.toLowerCase() === 'both') ? CFG.SECTIONS.slice() : [normSection_(secRaw)].filter(String);
-    if (!sections.length) warnings.push('ACCESS row ' + row + ' (' + name + '): Section must be Cafe, Barista or Both.');
+    const secLow = secRaw.toLowerCase();
+    const sections = (!secRaw || secLow === 'both') ? CFG.FOH_SECTIONS.slice()
+      : secLow === 'all' ? CFG.SECTIONS.slice() : [normSection_(secRaw)].filter(String);
+    if (!sections.length) warnings.push('ACCESS row ' + row + ' (' + name + '): Section must be Cafe, Barista, Kitchen, Both or All.');
     const types = [];
     if (y(r[AC.ADD - 1])) types.push('ADD');
     if (y(r[AC.BREAKAGE - 1])) types.push('BREAKAGE');
@@ -857,9 +862,9 @@ function currentUser_(k) {
     const key = String(k || '').trim();
     if (/^[A-Za-z0-9]{20,64}$/.test(key)) u = find(PropertiesService.getScriptProperties().getProperty('K_' + key));
   }
-  if (!u) throw new Error('You are not in the FOH Stock ACCESS list. Ask the manager to add your email (gmail users need their personal link).');
-  if (!u.active) throw new Error('Your access to FOH Stock is switched off (ACCESS → Active = N).');
-  if (!u.sections.length) throw new Error('No section (Cafe / Barista) is set for you in ACCESS.');
+  if (!u) throw new Error('You are not in the FOH/BOH Stock ACCESS list. Ask the manager to add your email (gmail users need their personal link).');
+  if (!u.active) throw new Error('Your access to FOH/BOH Stock is switched off (ACCESS → Active = N).');
+  if (!u.sections.length) throw new Error('No section (Cafe / Barista / Kitchen) is set for you in ACCESS.');
   if (!u.tabs.stock && !u.tabs.summary && !u.tabs.entries) throw new Error('No tab is switched on for you in ACCESS.');
   return u;
 }
@@ -881,7 +886,7 @@ function requireSection_(user, section, forSummary) {
 function requireSheetUser_() {
   const me = normEmail_(Session.getActiveUser().getEmail());
   const eff = normEmail_(Session.getEffectiveUser().getEmail());
-  if (!me || me !== eff) throw new Error('This can only be run from the FOH Stock sheet menu.');
+  if (!me || me !== eff) throw new Error('This can only be run from the FOH/BOH Stock sheet menu.');
 }
 
 function ownerDomain_() {
@@ -927,7 +932,7 @@ function ensureSummary_(ss) {
   if (!sh) sh = ss.insertSheet(CFG.SH.SUMMARY);
   if (!String(sh.getRange('A1').getValue()).trim()) {
     const now = new Date();
-    sh.getRange('A1').setValue('FOH STOCK SUMMARY').setFontWeight('bold').setFontSize(14);
+    sh.getRange('A1').setValue('FOH/BOH STOCK SUMMARY').setFontWeight('bold').setFontSize(14);
     sh.getRange('A2:A5').setValues([['From'], ['To'], ['Section'], ['Last refreshed']]).setFontWeight('bold');
     sh.getRange('B2').setValue(new Date(now.getFullYear(), now.getMonth(), 1));
     sh.getRange('B3').setValue(now);
@@ -942,6 +947,9 @@ function ensureSummary_(ss) {
     sh.getRange('L6').setValue('Entries detail (newest first)');
     sh.setFrozenRows(7);
   }
+  // section dropdown is refreshed on every setup (Kitchen was added later)
+  sh.getRange('B4').setDataValidation(SpreadsheetApp.newDataValidation()
+    .requireValueInList(['All'].concat(CFG.SECTIONS), true).setAllowInvalid(false).build());
   return sh;
 }
 
