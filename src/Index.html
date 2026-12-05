@@ -263,6 +263,18 @@ nav.tabs{padding-top:18px}
 .ci-bar{left:50%;right:auto;transform:translateX(-50%);bottom:16px;width:min(1180px,calc(100% - 28px));border:1px solid var(--line);border-radius:22px;box-shadow:0 18px 44px rgba(31,26,61,.28)}
 .kpi{border-radius:20px;position:relative;overflow:hidden}
 .kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:6px;background:var(--grad)}
+/* ---- item photos ---- */
+.thumb{flex:none;width:66px;height:66px;border-radius:16px;background:#EEEAFB center/cover no-repeat;display:grid;place-items:center;font-size:26px;border:2px solid #fff;box-shadow:0 4px 12px rgba(31,26,61,.18);cursor:default}
+.thumb.has{cursor:zoom-in}
+.thumb.has:not(.loaded){background-image:linear-gradient(90deg,#EEEAFB 25%,#F7F5FE 50%,#EEEAFB 75%);background-size:200% 100%;animation:sh 1.1s infinite}
+.thumb.empty{opacity:.55;box-shadow:none}
+.photo-box{position:relative;background:#fff;border-radius:22px;padding:16px;width:min(900px,100%);max-height:94vh;display:flex;flex-direction:column;gap:10px}
+.modal.open .photo-box{animation:pop .22s ease-out}
+.photo-title{font-family:var(--display);font-size:20px;font-weight:600;padding-right:44px}
+.photo-big{min-height:200px;display:grid;place-items:center;overflow:auto}
+.photo-big img{max-width:100%;max-height:78vh;border-radius:14px;display:block}
+.photo-x{position:absolute;right:12px;top:12px;width:38px;height:38px;border-radius:50%;border:0;background:#EEEAFF;color:var(--grape);font-size:18px;font-weight:800;cursor:pointer}
+@media (max-width:600px){.thumb{width:58px;height:58px;border-radius:14px}}
 @media (max-width:600px){
  .hero{padding:20px 16px}
  .seg button{padding:12px 16px;font-size:15px;flex:1;justify-content:center}
@@ -344,6 +356,7 @@ body::before{content:"";position:fixed;inset:0;z-index:-2;background:url('data:i
 </div>
 
 <div class="modal" id="modal"><div class="modal-box" id="modalBody"></div></div>
+<div class="modal" id="photoModal"><div class="photo-box"><button type="button" class="photo-x" id="photoX" aria-label="Close">✕</button><div id="photoTitle" class="photo-title"></div><div id="photoBig" class="photo-big"><span class="spin"></span></div></div></div>
 <div class="toasts" id="toasts"></div>
 
 <script>
@@ -621,8 +634,57 @@ function renderStock(){
     '<div class="card cat-card" style="--cc:' + catCol(cat) + '"><div class="sec-head"><h3><span class="cat-ico">' + catIco(cat) + '</span>' + esc(cat) + '</h3><span class="pill">' + groups[cat].length + ' items</span></div>' +
     '<div class="item-grid">' + groups[cat].map(itemHtml).join('') + '</div></div>').join('');
   $$('#stockList .item').forEach(el => el.onclick = () => toggleItem(el.dataset.id));
+  phBind();
   if (S.open) bindOpts();
 }
+/* ---- item photos (lazy: only when the tile is on screen) ---- */
+const PH = { cache: {}, queue: [], busy: 0, io: null };
+function thumbHtml(i){
+  if (i.ph) return '<div class="thumb has" data-ph="' + esc(i.id) + '" data-name="' + esc(i.name) + '" title="Tap to enlarge"></div>';
+  return (S.stock && S.stock.items.some(x => x.ph)) ? '<div class="thumb empty">' + catIco(i.category) + '</div>' : '';
+}
+function phGet(id, size){
+  const k = id + '|' + size;
+  if (!PH.cache[k]) PH.cache[k] = call('getPhoto', id, size).then(r => (r && r.data) ? 'data:' + r.mime + ';base64,' + r.data : '').catch(() => { PH.cache[k] = null; return ''; });
+  return PH.cache[k];
+}
+function phPump(){
+  while (PH.busy < 3 && PH.queue.length){
+    const el = PH.queue.shift();
+    if (!el.isConnected) continue;
+    PH.busy++;
+    phGet(el.dataset.ph, 'S').then(src => {
+      if (src && el.isConnected){ el.style.backgroundImage = 'url(' + src + ')'; el.classList.add('loaded'); }
+      else if (el.isConnected){ el.classList.remove('has'); el.classList.add('empty'); el.textContent = '📷'; }
+    }).then(() => { PH.busy--; phPump(); });
+  }
+}
+function phBind(){
+  if (!PH.io && 'IntersectionObserver' in window){
+    PH.io = new IntersectionObserver(es => es.forEach(e => {
+      if (!e.isIntersecting) return;
+      PH.io.unobserve(e.target); PH.queue.push(e.target); phPump();
+    }), { rootMargin: '300px' });
+  }
+  $$('#stockList .thumb[data-ph]').forEach(el => {
+    const k = el.dataset.ph + '|S';
+    if (PH.cache[k]) { PH.cache[k].then(src => { if (src){ el.style.backgroundImage = 'url(' + src + ')'; el.classList.add('loaded'); } }); }
+    else if (PH.io) PH.io.observe(el); else { PH.queue.push(el); phPump(); }
+    el.onclick = ev => { ev.stopPropagation(); if (el.classList.contains('has')) openPhoto(el.dataset.ph, el.dataset.name); };
+  });
+}
+function openPhoto(id, name){
+  $('#photoTitle').textContent = name || '';
+  $('#photoBig').innerHTML = '<span class="spin"></span>';
+  $('#photoModal').classList.add('open');
+  phGet(id, 'L').then(src => {
+    if (!$('#photoModal').classList.contains('open')) return;
+    $('#photoBig').innerHTML = src ? '<img alt="' + esc(name || '') + '" src="' + src + '">' : '<span class="muted">Photo could not be loaded.</span>';
+  });
+}
+function closePhoto(){ $('#photoModal').classList.remove('open'); }
+document.addEventListener('click', e => { if (e.target.id === 'photoModal' || e.target.id === 'photoX') closePhoto(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closePhoto(); });
 function itemHtml(i){
   const on = S.open === i.id, pend = pendingFor(i.id);
   const meta = ['<span>Opening ' + i.opening + '</span>',
@@ -636,7 +698,7 @@ function itemHtml(i){
         (pend !== null ? ' <span class="pill pend">After save: ' + pend + '</span>' : '') +
         (i.closing <= 0 ? ' <span class="pill bad">Out of stock</span>' : '') + '</div>' +
       '<div class="item-meta num">' + meta + '</div></div>' +
-      '<div class="stock num"><b>' + i.closing + '</b><span>now</span></div>' +
+      '<div class="stock num"><b>' + i.closing + '</b><span>now</span></div>' + thumbHtml(i) +
     '</div>' + (on ? optsHtml(i) : '') + '</div>';
 }
 function toggleItem(id){

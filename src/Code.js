@@ -103,12 +103,13 @@ function getStock(section, k) {
   const today = today_();
   const calc = computeStock_(master.items, tx.rows, today, today);
 
+  const photos = photoIndex_();
   const items = master.items
     .filter(function (it) { return it.active && it.section === section && it.baseDate <= today; })
     .map(function (it) {
       const c = calc[it.id];
       return {
-        id: it.id, name: it.name, category: it.category || 'Other',
+        id: it.id, name: it.name, category: it.category || 'Other', ph: photos[it.id] ? 1 : 0,
         opening: c.opening, added: c.added, breakage: c.breakage,
         missing: c.missing, adjust: c.adjust, closing: c.closing
       };
@@ -447,6 +448,8 @@ function onOpen() {
     .addItem('Make personal links (gmail users)', 'makePersonalLinks')
     .addSeparator()
     .addItem('Fill missing Item IDs', 'fillMissingItemIds')
+    .addItem('Photos: import from Kitchen BOH sheet', 'importKitchenPhotos')
+    .addItem('Photos: open photo folder', 'openPhotoFolder')
     .addItem('Go-Live: Base Date = Today', 'goLiveSetBaseDateToday')
     .addItem('Run Health Check', 'healthCheck')
     .addSeparator()
@@ -1034,4 +1037,138 @@ function sortItems_(a, b) {
 
 function uiAlert_(msg) {
   try { SpreadsheetApp.getUi().alert(msg); } catch (e) { Logger.log(msg); }
+}
+
+/* =====================================================
+ * ITEM PHOTOS
+ * One Drive folder; a photo is a file named <Item ID>.jpg (or .png). Works for every section:
+ * drop a photo named e.g. FOH-012.jpg (Cafe) or KIT-005.jpg (Kitchen) in the folder and it shows in the app.
+ * ===================================================== */
+
+const PHOTO_PROP = 'PHOTO_FOLDER_ID';
+const PHOTO_FOLDER_NAME = 'FOH-BOH Item Photos';
+
+function photoFolder_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty(PHOTO_PROP);
+  if (id) { try { return DriveApp.getFolderById(id); } catch (e) { /* deleted: make a new one */ } }
+  const f = DriveApp.createFolder(PHOTO_FOLDER_NAME);
+  props.setProperty(PHOTO_PROP, f.getId());
+  return f;
+}
+
+/** { itemId: fileId } from the photo folder (cached 5 min; import clears it) */
+function photoIndex_() {
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get('PHOTO_IDX');
+  if (hit) { try { return JSON.parse(hit); } catch (e) { /* rebuild */ } }
+  const idx = {};
+  const id = PropertiesService.getScriptProperties().getProperty(PHOTO_PROP);
+  if (id) {
+    try {
+      const it = DriveApp.getFolderById(id).getFiles();
+      while (it.hasNext()) {
+        const f = it.next();
+        const m = String(f.getName()).match(/^(.+)\.(jpe?g|png|webp|gif)$/i);
+        if (m) idx[m[1].trim()] = f.getId();
+      }
+    } catch (e) { /* folder gone: no photos */ }
+  }
+  try { cache.put('PHOTO_IDX', JSON.stringify(idx), 300); } catch (e) {}
+  return idx;
+}
+
+/** Small (S) or big (L) copy of a photo as a blob, or null */
+function photoBlob_(fileId, size) {
+  const px = size === 'L' ? 1000 : 240;
+  try {
+    const r = UrlFetchApp.fetch('https://drive.google.com/thumbnail?id=' + fileId + '&sz=w' + px, {
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true
+    });
+    if (r.getResponseCode() === 200) return r.getBlob();
+  } catch (e) { /* try the next way */ }
+  const f = DriveApp.getFileById(fileId);
+  try { const t = f.getThumbnail(); if (t) return t; } catch (e) {}
+  return f.getSize() <= 1500000 ? f.getBlob() : null;
+}
+
+/** Photo of one item for the browser: { mime, data(base64) } or { none:true } */
+function getPhoto(itemId, size, k) {
+  const user = currentUser_(k);
+  const id = String(itemId || '').trim();
+  const it = readItems_().items.filter(function (x) { return x.id === id; })[0];
+  if (!it) throw new Error('Item not found.');
+  requireSection_(user, it.section);
+  const fileId = photoIndex_()[id];
+  if (!fileId) return { none: true };
+  const sz = size === 'L' ? 'L' : 'S';
+  const ck = 'PH_' + fileId + '_' + sz;
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get(ck);
+  if (hit) { const i = hit.indexOf('|'); return { mime: hit.slice(0, i), data: hit.slice(i + 1) }; }
+  const blob = photoBlob_(fileId, sz);
+  if (!blob) return { none: true };
+  const mime = blob.getContentType() || 'image/jpeg';
+  const data = Utilities.base64Encode(blob.getBytes());
+  if (data.length < 95000) { try { cache.put(ck, mime + '|' + data, 21600); } catch (e) {} }
+  return { mime: mime, data: data };
+}
+
+function openPhotoFolder() {
+  requireSheetUser_();
+  const f = photoFolder_();
+  uiAlert_('Photo folder (Drive):\n' + f.getUrl() + '\n\nPut a photo named <Item ID>.jpg here (e.g. FOH-012.jpg) and it shows in the app within 5 minutes.');
+}
+
+/**
+ * One-time: copy the in-cell photos of the old Kitchen BOH sheet into the photo folder.
+ * Row 2 of that sheet = KIT-001, row 3 = KIT-002 ... (same order as tools/kitchen_items.tsv).
+ * Already imported photos are skipped, so run it again if it stops (6 minute limit).
+ */
+function importKitchenPhotos() {
+  requireSheetUser_();
+  const ui = SpreadsheetApp.getUi();
+  const ans = ui.prompt('Import Kitchen photos', 'Paste the link (or ID) of the Kitchen BOH sheet:', ui.ButtonSet.OK_CANCEL);
+  if (ans.getSelectedButton() !== ui.Button.OK) return;
+  const m = String(ans.getResponseText()).match(/[-\w]{25,}/);
+  if (!m) { uiAlert_('That does not look like a sheet link.'); return; }
+  const src = SpreadsheetApp.openById(m[0]);
+  const sh = src.getSheets()[0];
+  const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function (x) { return String(x).trim().toUpperCase(); });
+  const col = head.indexOf('IMAGES') + 1;
+  if (!col) { uiAlert_('Column "IMAGES" not found in the first tab (' + sh.getName() + ').'); return; }
+  const last = sh.getLastRow();
+  if (last < 2) { uiAlert_('No rows in the sheet.'); return; }
+  const vals = sh.getRange(2, col, last - 1, 1).getValues();
+  const folder = photoFolder_();
+  const have = {};
+  const it = folder.getFiles();
+  while (it.hasNext()) { const f = it.next(); have[String(f.getName()).replace(/\.[^.]+$/, '')] = true; }
+  const items = {};
+  readItems_().items.forEach(function (x) { items[x.id] = x; });
+  const t0 = Date.now();
+  let done = 0, skipped = 0, noImage = 0, noItem = 0, failed = 0, stopped = false;
+  for (let i = 0; i < vals.length; i++) {
+    const v = vals[i][0];
+    const id = 'KIT-' + pad_(i + 1, 3);
+    if (!v || typeof v.getContentUrl !== 'function') { noImage++; continue; }
+    if (!items[id]) { noItem++; continue; }
+    if (have[id]) { skipped++; continue; }
+    if (Date.now() - t0 > 300000) { stopped = true; break; }
+    try {
+      const r = UrlFetchApp.fetch(v.getContentUrl(), { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+      if (r.getResponseCode() !== 200) { failed++; continue; }
+      const blob = r.getBlob();
+      const ct = String(blob.getContentType() || '');
+      const ext = /png/i.test(ct) ? 'png' : /webp/i.test(ct) ? 'webp' : /gif/i.test(ct) ? 'gif' : 'jpg';
+      folder.createFile(blob.setName(id + '.' + ext));
+      done++;
+    } catch (e) { failed++; }
+  }
+  try { CacheService.getScriptCache().remove('PHOTO_IDX'); } catch (e) {}
+  uiAlert_('Photos imported: ' + done + '\nAlready there (skipped): ' + skipped + '\nRows without a photo: ' + noImage +
+    '\nRows with no matching KIT item: ' + noItem + '\nFailed: ' + failed +
+    (stopped ? '\n\nTime limit reached. Run this menu again to continue.' : '') +
+    (!done && !skipped && noImage === vals.length ? '\n\nNo in-cell photos could be read from that sheet. Tell Claude: use the Excel (.xlsx) download instead.' : '') +
+    '\n\nFolder: ' + folder.getUrl());
 }

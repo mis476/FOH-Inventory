@@ -95,3 +95,9 @@ karke commit aur push karo, warna agla `npm run live` us change ko overwrite kar
 | `.clasp.json` | Script ID + rootDir `src` |
 | `tools/live.js` | `npm run live` |
 | `tests/check.js` | `npm run check` |
+
+## Item photos (Cafe / Barista / Kitchen)
+Ek Drive folder "FOH-BOH Item Photos" me photo ka naam = **Item ID** (jaise `KIT-005.jpg`, `FOH-012.jpg`). App me item ke aage chhoti photo dikhti hai, tap karne par badi.
+* Menu **Photos: open photo folder** = folder ka link. Nayi photo daalo, 5 minute me app me aa jati hai.
+* Menu **Photos: import from Kitchen BOH sheet** = purani Kitchen BOH sheet ki cell-photos ek baar folder me copy (row 2 = KIT-001, row 3 = KIT-002 ...). Dobara chalane par jo ho chuki wo skip hoti hain.
+* Deploy ke baad pehli baar menu chalane par Google Drive / external request ki permission maangega: Allow karo.
