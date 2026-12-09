@@ -1,3 +1,5 @@
+**Work orders from Anayas come first:** read `docs/WORK-ORDERS.md` at the start of every session.
+
 # FOH Inventory – project guide for Claude Code
 
 Google Apps Script web app (sheet-bound) for Whimsiland FOH/BOH stock, sections Cafe + Barista (FOH crockery) + Kitchen (BOH items). ACCESS Section: Both = Cafe+Barista, All = all three, or one section.
